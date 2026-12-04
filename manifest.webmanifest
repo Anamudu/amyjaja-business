@@ -1,0 +1,10 @@
+{
+  "name": "AMYJAJA Business Management",
+  "short_name": "AMYJAJA",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f4f6fa",
+  "theme_color": "#172554",
+  "description": "AMYJAJA offline-first business management prototype",
+  "icons": []
+}

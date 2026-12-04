@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#172554">
+  <meta name="description" content="AMYJAJA business management app prototype">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+  <title>AMYJAJA</title>
+</head>
+<body>
+  <header class="topbar">
+    <div><div class="brand">AMYJAJA</div><div class="subbrand">Business management</div></div>
+    <span id="connection" class="pill">Checking connection…</span>
+  </header>
+  <nav class="tabs" aria-label="Main navigation">
+    <button class="tab active" data-screen="dashboard">Overview</button>
+    <button class="tab" data-screen="purchases">Purchases</button>
+    <button class="tab" data-screen="allocations">Bale Allocation</button>
+    <button class="tab" data-screen="production">Bale Production</button>
+    <button class="tab" data-screen="expenses">Expenses</button>
+    <button class="tab" data-screen="sales">Sales</button>
+    <button class="tab" data-screen="reports">Reports</button>
+    <button class="tab" data-screen="backup">Backup</button>
+  </nav>
+  <main>
+    <section id="dashboard" class="screen">
+      <h1>Overview</h1>
+      <p class="muted">Actual business performance from your recorded purchases, allocations, sales and expenses.</p>
+      <div class="stats">
+        <article class="stat"><span>Purchases recorded</span><strong id="purchaseCount">0</strong></article>
+        <article class="stat"><span>Total purchase cost</span><strong id="purchaseTotal">₦0.00</strong></article>
+        <article class="stat"><span>Total bales</span><strong id="dashboardBales">0</strong></article>
+        <article class="stat"><span>Finished bales</span><strong id="dashboardFinished">0</strong></article>
+        <article class="stat"><span>Bales with stock remaining</span><strong id="dashboardSelling">0</strong></article>
+        <article class="stat"><span>Bales eligible for sale</span><strong id="dashboardEligible">0</strong></article>
+        <article class="stat"><span>Sales revenue</span><strong id="dashboardRevenue">₦0.00</strong></article>
+        <article class="stat"><span>Total expenses</span><strong id="dashboardExpenses">₦0.00</strong></article>
+        <article class="stat"><span>Gross profit</span><strong id="dashboardGross">₦0.00</strong></article>
+        <article class="stat"><span>Realised net profit</span><strong id="dashboardNet">₦0.00</strong></article>
+        <article class="stat"><span>Remaining stock value</span><strong id="dashboardStock">₦0.00</strong></article>
+        <article class="stat"><span>Outstanding customer balances</span><strong id="dashboardOutstanding">₦0.00</strong></article>
+      </div>
+      <div class="notice"><strong>Local storage:</strong> Records are saved on this device in this browser. They do not automatically appear on your other devices. Create regular backups.</div>
+      <button class="primary" id="goPurchases">Open Purchase Register</button>
+    </section>
+
+    <section id="purchases" class="screen hidden">
+      <div class="section-head"><div><h1>Purchase Register</h1><p class="muted">Record purchases made in China.</p></div><button class="primary" id="newPurchase">+ Add purchase</button></div>
+      <form id="purchaseForm" class="panel hidden">
+        <div class="form-head"><h2 id="formTitle">New purchase</h2><button type="button" class="quiet" id="cancelForm">Cancel</button></div>
+        <input type="hidden" id="editId">
+        <div class="fields">
+          <label>Purchase date<input id="date" type="date" required></label>
+          <label>Source / supplier<input id="source" type="text" placeholder="Supplier, factory or market"></label>
+          <label class="wide">Item description<input id="description" type="text" required></label>
+          <label>Colour / design<input id="colour" type="text"></label>
+          <label>Weight (kg)<input id="weight" type="number" min="0.001" step="0.001" required></label>
+          <label>Cost per kg (RMB)<input id="rmbCost" type="number" min="0" step="0.01" required></label>
+          <label>Exchange rate (₦ per RMB)<input id="rate" type="number" min="0.0001" step="any" required></label>
+          <label>China expenses (RMB)<input id="chinaExpense" type="number" min="0" step="0.01" value="0" required></label>
+          <label>Yards per kg<input id="yardsPerKg" type="number" min="0" step="0.001" required></label>
+        </div>
+        <div class="calculation">
+          <div><span>Goods cost</span><strong id="goodsPreview">₦0.00</strong></div>
+          <div><span>China expenses</span><strong id="expensePreview">₦0.00</strong></div>
+          <div><span>Total purchase cost</span><strong id="totalPreview">₦0.00</strong></div>
+          <div><span>Cost per kg including expenses</span><strong id="kgPreview">₦0.00</strong></div>
+        </div>
+        <p class="hint">The exchange rate is saved with this purchase. Changing the default later will not alter existing purchases. China expenses are entered as the exact RMB amount; the app does not calculate them per kg.</p>
+        <div class="actions"><button class="primary" type="submit">Save purchase</button></div>
+        <p id="formError" class="error" role="alert"></p>
+      </form>
+      <div class="panel table-panel">
+        <div class="section-head compact"><h2>Recorded purchases</h2><span id="purchaseRows" class="muted">0 records</span></div>
+        <div id="purchaseList" class="empty">No purchases yet. Select “Add purchase” to begin.</div>
+      </div>
+    </section>
+
+    <section id="allocations" class="screen hidden">
+      <div class="section-head"><div><h1>Bale Allocation</h1><p class="muted">Allocate purchased material to bales. One purchase can supply several bales, and one bale can receive several purchases.</p></div><button class="primary" id="newAllocation">+ Add allocation</button></div>
+      <div class="notice"><strong>How this works:</strong> Choose a purchase, enter the kilograms going into a bale, then choose an existing bale or create a new one. The app calculates allocated yards and cost using that purchase's saved yards-per-kg and cost-per-kg.</div>
+      <form id="allocationForm" class="panel hidden">
+        <div class="form-head"><h2 id="allocationFormTitle">New allocation</h2><button type="button" class="quiet" id="cancelAllocation">Cancel</button></div>
+        <div class="fields">
+          <label>Allocation date<input id="allocationDate" type="date" required></label>
+          <label class="wide">Purchase<select id="allocationPurchase" required><option value="">Choose a purchase</option></select></label>
+          <label>Kilograms to allocate<input id="allocationKg" type="number" min="0.001" step="0.001" required></label>
+          <label class="wide">Bale selection<select id="allocationBale" required><option value="__new__">Create a new bale</option></select></label>
+        </div>
+        <div class="calculation">
+          <div><span>Available purchase weight</span><strong id="availableKgPreview">—</strong></div>
+          <div><span>Yards allocated</span><strong id="allocatedYardsPreview">0.000 yd</strong></div>
+          <div><span>Cost allocated</span><strong id="allocatedCostPreview">₦0.00</strong></div>
+          <div><span>New bale ID</span><strong id="newBalePreview">Generated when saved</strong></div>
+        </div>
+        <p id="allocationError" class="error" role="alert"></p>
+        <div class="actions"><button class="primary" type="submit">Save allocation</button></div>
+      </form>
+      <div class="panel">
+        <div class="section-head compact"><h2>Bale summary</h2><span id="baleSummaryCount" class="muted">0 bales</span></div>
+        <div id="baleSummaryList" class="empty">No bale allocations yet. Add an allocation to create the first bale.</div>
+      </div>
+      <div class="panel">
+        <div class="section-head compact"><h2>Allocation records</h2><span id="allocationRows" class="muted">0 records</span></div>
+        <div id="allocationList" class="empty">No allocations recorded yet.</div>
+      </div>
+    </section>
+
+    <section id="production" class="screen hidden">
+      <div class="section-head"><div><h1>Bale Production</h1><p class="muted">Production summaries are calculated automatically from saved bale allocations.</p></div></div>
+      <div class="notice"><strong>Automatic calculation:</strong> Bale weight, cost and yardage come from all purchase allocations linked to each bale. Add more material through Bale Allocation and this register updates automatically.</div>
+      <div class="stats">
+        <article class="stat"><span>Total bales</span><strong id="productionBaleCount">0</strong></article>
+        <article class="stat"><span>Total allocated weight</span><strong id="productionWeight">0.000 kg</strong></article>
+        <article class="stat"><span>Total production cost</span><strong id="productionCost">₦0.00</strong></article>
+        <article class="stat"><span>Total produced yards</span><strong id="productionYards">0.000 yd</strong></article>
+      </div>
+      <div class="panel">
+        <div class="section-head compact"><h2>Production register</h2><span id="productionRows" class="muted">0 bales</span></div>
+        <div id="productionList" class="empty">No bales yet. Create a bale through Bale Allocation.</div>
+      </div>
+      
+    </section>
+
+    <section id="expenses" class="screen hidden">
+      <div class="section-head"><div><h1>Expense Register</h1><p class="muted">Record expenses against individual bales. You can add multiple expense records to each bale.</p></div><button class="primary" id="newExpense">+ Add expense</button></div>
+      <div class="notice"><strong>Sales requirement:</strong> A bale becomes eligible for sales only after at least one positive expense record has been saved against it. You do not need to enter every expense category before sales can begin.</div>
+      <form id="expenseForm" class="panel hidden">
+        <div class="form-head"><h2 id="expenseFormTitle">New expense</h2><button type="button" class="quiet" id="cancelExpense">Cancel</button></div>
+        <div class="fields">
+          <label>Expense date<input id="expenseDate" type="date" required></label>
+          <label>Bale ID<select id="expenseBale" required><option value="">Choose a bale</option></select></label>
+          <label>Expense type<select id="expenseType" required><option value="">Choose expense type</option><option>Transportation</option><option>Loading / offloading</option><option>Clearing</option><option>Customs / duties</option><option>Warehouse / storage</option><option>Local delivery</option><option>Packaging</option><option>Other</option></select></label>
+          <label>Amount (₦)<input id="expenseAmount" type="number" min="0.01" step="0.01" required></label>
+          <label class="wide">Remarks<input id="expenseRemarks" type="text" placeholder="Optional details"></label>
+        </div>
+        <p id="expenseError" class="error" role="alert"></p>
+        <div class="actions"><button class="primary" type="submit">Save expense</button></div>
+      </form>
+      <div class="stats">
+        <article class="stat"><span>Expense records</span><strong id="expenseCount">0</strong></article>
+        <article class="stat"><span>Total expenses</span><strong id="expenseTotal">₦0.00</strong></article>
+      </div>
+      <div class="panel"><div class="section-head compact"><h2>Recorded expenses</h2><span id="expenseRows" class="muted">0 records</span></div><div id="expenseList" class="empty">No expenses recorded yet.</div></div>
+    </section>
+
+    <section id="sales" class="screen hidden">
+      <div class="section-head"><div><h1>Sales Register</h1><p class="muted">Record sales against eligible bales and track payments received.</p></div><button class="primary" id="newSale">+ Add sale</button></div>
+      <div class="notice"><strong>Sales rule:</strong> Only bales with at least one saved positive expense are available. Each sale records revenue once; later payments reduce its balance but do not create extra sales revenue.</div>
+      <form id="saleForm" class="panel hidden">
+        <div class="form-head"><h2>New sale</h2><button type="button" class="quiet" id="cancelSale">Cancel</button></div>
+        <div class="fields">
+          <label>Sale date<input id="saleDate" type="date" required></label>
+          <label>Bale ID<select id="saleBale" required><option value="">Choose an eligible bale</option></select></label>
+          <label>Yards sold<input id="saleYards" type="number" min="0.001" step="0.001" required></label>
+          <label>Price per yard (₦)<input id="salePrice" type="number" min="0.01" step="0.01" required></label>
+          <label>Payment received now (₦)<input id="salePayment" type="number" min="0" step="0.01" value="0"></label>
+          <label>Customer name (optional)<input id="saleCustomer" type="text"></label>
+          <label>Sale reference (optional)<input id="saleReference" type="text" placeholder="Receipt / customer reference"></label>
+        </div>
+        <div class="calculation"><div><span>Total sale</span><strong id="saleTotalPreview">₦0.00</strong></div><div><span>Balance</span><strong id="saleBalancePreview">₦0.00</strong></div><div><span>Yards remaining before sale</span><strong id="saleRemainingPreview">—</strong></div></div>
+        <p id="saleError" class="error" role="alert"></p><div class="actions"><button class="primary" type="submit">Save sale</button></div>
+      </form>
+      <form id="paymentForm" class="panel hidden">
+        <div class="form-head"><h2>Record payment</h2><button type="button" class="quiet" id="cancelPayment">Cancel</button></div>
+        <div class="fields"><label>Payment date<input id="paymentDate" type="date" required></label><label class="wide">Sale reference<select id="paymentSale" required><option value="">Choose an outstanding sale</option></select></label><label>Amount received (₦)<input id="paymentAmount" type="number" min="0.01" step="0.01" required></label><label>Payment note (optional)<input id="paymentNote" type="text"></label></div>
+        <p id="paymentError" class="error" role="alert"></p><div class="actions"><button class="primary" type="submit">Save payment</button></div>
+      </form>
+      <div class="stats"><article class="stat"><span>Sales revenue</span><strong id="salesRevenue">₦0.00</strong></article><article class="stat"><span>Payments received</span><strong id="salesPayments">₦0.00</strong></article><article class="stat"><span>Outstanding balance</span><strong id="salesOutstanding">₦0.00</strong></article></div>
+      <div class="panel"><div class="section-head compact"><h2>Recorded sales</h2><span id="salesRows" class="muted">0 records</span></div><div id="salesList" class="empty">No sales recorded yet.</div></div>
+      <div class="panel"><div class="section-head compact"><h2>Payment history</h2><button type="button" id="newPayment">+ Record payment</button></div><div id="paymentList" class="empty">No additional payments recorded yet.</div></div>
+    </section>
+
+
+    <section id="reports" class="screen hidden">
+      <div class="section-head"><div><h1>Reports</h1><p class="muted">Review your saved business records. Reports show actual transactions, not estimates.</p></div></div>
+      <div class="panel">
+        <div class="fields">
+          <label>Report type<select id="reportType"><option value="purchases">Purchase history</option><option value="bales">Bale profitability</option><option value="sales">Sales history</option><option value="expenses">Expense history</option><option value="outstanding">Outstanding payments</option><option value="stock">Remaining stock</option></select></label>
+          <label>From date<input id="reportFrom" type="date"></label>
+          <label>To date<input id="reportTo" type="date"></label>
+        </div>
+        <div class="report-actions"><button class="primary" id="runReport" type="button">Run report</button><button id="exportReport" type="button">Export CSV for Excel</button><button id="printReport" type="button">Download PDF</button></div>
+        <p id="reportMessage" class="hint" role="status">Choose a report and date range, then run it.</p>
+      </div>
+      <div class="panel"><div class="section-head compact"><h2 id="reportHeading">Report results</h2><span id="reportCount" class="muted">0 records</span></div><div id="reportResults" class="empty">Run a report to see results.</div></div>
+    </section>
+
+    <section id="backup" class="screen hidden">
+      <h1>Backup and restore</h1>
+      <p class="muted">A backup is a separate file. Keep a copy somewhere safe, preferably away from this device.</p>
+      <div class="panel">
+        <h2>Manual backup</h2>
+        <p>Export all purchase, bale-allocation, expense, sales and payment records currently stored in this browser into a JSON backup file. After creating it, check your Files/Downloads folder to confirm the file is there.</p>
+        <button class="primary" id="exportBackup">Create backup file</button>
+        <p id="lastBackup" class="hint">No backup file has been generated yet.</p>
+      </div>
+      <div class="panel">
+        <h2>Restore from backup</h2>
+        <p class="warning-text">Restoring replaces all purchase, bale-allocation, expense, sales and payment records currently stored in this browser. Export a backup first if you need to keep them.</p>
+        <label class="file-label">Choose AMYJAJA backup file<input id="restoreFile" type="file" accept=".json,application/json"></label>
+        <button class="danger" id="restoreBackup" disabled>Restore selected backup</button>
+        <p id="restoreStatus" class="hint" role="status"></p>
+      </div>
+      <div class="notice"><strong>Important:</strong> Clearing website data, removing the browser, or losing the device can remove local records. Clearing only the ordinary browsing-history list normally does not remove IndexedDB, but clearing website data can.</div>
+    </section>
+  </main>
+  <footer>AMYJAJA prototype · Version 0.14 · Test data only</footer>
+  <script src="app.js"></script>
+</body>
+</html>
