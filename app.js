@@ -8,6 +8,8 @@ const PAYMENT_STORE = "payments";
 const $ = (id) => document.getElementById(id);
 let db;
 let selectedRestore = null;
+let editingSaleId = "";
+let editingPaymentId = "";
 
 function openDB() {
   return new Promise((resolve, reject) => {
@@ -103,10 +105,23 @@ async function saveExpense(record) {
   return writeRequest(EXPENSE_STORE, store=>store.put(record));
 }
 async function deleteExpense(id) { return writeRequest(EXPENSE_STORE, store=>store.delete(id)); }
+async function clearAllBusinessRecords(){
+ const tx=db.transaction([STORE,ALLOCATION_STORE,EXPENSE_STORE,SALE_STORE,PAYMENT_STORE],"readwrite");
+ [STORE,ALLOCATION_STORE,EXPENSE_STORE,SALE_STORE,PAYMENT_STORE].forEach(name=>tx.objectStore(name).clear());
+ await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error("Clear operation was cancelled."));tx.onerror=()=>reject(tx.error||new Error("Could not clear records."));});
+}
 async function allSales(){return (await requestPromise(db.transaction(SALE_STORE).objectStore(SALE_STORE).getAll())).sort((a,b)=>b.date.localeCompare(a.date));}
 async function allPayments(){return (await requestPromise(db.transaction(PAYMENT_STORE).objectStore(PAYMENT_STORE).getAll())).sort((a,b)=>b.date.localeCompare(a.date));}
 async function saveSale(x){return writeRequest(SALE_STORE,s=>s.put(x));}
 async function savePayment(x){return writeRequest(PAYMENT_STORE,s=>s.put(x));}
+async function deletePayment(id){return writeRequest(PAYMENT_STORE,s=>s.delete(id));}
+async function deleteSaleAndPayments(id){
+ const payments=(await allPayments()).filter(p=>p.saleId===id);
+ const tx=db.transaction([SALE_STORE,PAYMENT_STORE],"readwrite");
+ tx.objectStore(SALE_STORE).delete(id);
+ payments.forEach(p=>tx.objectStore(PAYMENT_STORE).delete(p.id));
+ await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error("Delete was cancelled."));tx.onerror=()=>reject(tx.error||new Error("Could not delete sale."));});
+}
 async function recalculateAllocationsForPurchase(purchase) {
   const rows=(await allAllocations()).filter(a=>a.purchaseId===purchase.purchaseId);
   if(!rows.length)return;
@@ -371,43 +386,56 @@ async function salePaymentTotals(){
  sales.forEach(s=>{paid[s.id]=(paid[s.id]||0)+Number(s.initialPayment||0);});
  return {sales,payments,paid};
 }
-async function refreshSaleBales(){
- const rows=await buildBaleProductionRows(), sel=$('saleBale'), current=sel.value;
+async function refreshSaleBales(selectedBale=''){
+ const rows=await buildBaleProductionRows(), sel=$('saleBale'), current=selectedBale||sel.value;
  const eligible=rows.filter(b=>b.salesEligible && b.remainingYards>0.3);
- sel.innerHTML='<option value="">Choose an eligible bale</option>'+eligible.map(b=>`<option value="${escapeHtml(b.baleId)}">${escapeHtml(b.baleId)} — ${fmtQty(b.remainingYards)} yd available</option>`).join('');
- if(eligible.some(b=>b.baleId===current))sel.value=current;updateSalePreview();
+ const options=[...eligible];
+ if(current&&!options.some(b=>b.baleId===current)){const existing=rows.find(b=>b.baleId===current);if(existing)options.push(existing);}
+ sel.innerHTML='<option value="">Choose an eligible bale</option>'+options.map(b=>`<option value="${escapeHtml(b.baleId)}">${escapeHtml(b.baleId)} — ${fmtQty(b.remainingYards)} yd currently available${b.baleId===current&&editingSaleId?' (current sale included)':''}</option>`).join('');
+ if(options.some(b=>b.baleId===current))sel.value=current;updateSalePreview();
 }
 async function updateSalePreview(){
  const b=(await buildBaleProductionRows()).find(x=>x.baleId===$('saleBale').value);
+ const old=editingSaleId?(await allSales()).find(x=>x.id===editingSaleId):null;
  const yards=Number($('saleYards').value||0),price=Number($('salePrice').value||0),paid=Number($('salePayment').value||0),total=yards*price;
- $('saleTotalPreview').textContent=money(total);$('saleBalancePreview').textContent=money(Math.max(0,total-paid));$('saleRemainingPreview').textContent=b?`${fmtQty(b.remainingYards)} yd`:'—';
+ const available=b?b.remainingYards+(old&&old.baleId===b.baleId?Number(old.yards||0):0):0;
+ $('saleTotalPreview').textContent=money(total);$('saleBalancePreview').textContent=money(Math.max(0,total-paid));$('saleRemainingPreview').textContent=b?`${fmtQty(available)} yd available for this edit`:'—';
 }
-function openSaleForm(){ $('saleForm').reset();$('saleDate').value=new Date().toISOString().slice(0,10);$('salePayment').value='0';$('saleError').textContent='';$('saleForm').classList.remove('hidden');refreshSaleBales();$('saleForm').scrollIntoView({behavior:'smooth',block:'start'}); }
+async function openSaleForm(record=null){
+ editingSaleId=record?.id||'';$('saleForm').reset();$('saleDate').value=record?.date||new Date().toISOString().slice(0,10);$('salePayment').value=String(record?.initialPayment??0);$('saleCustomer').value=record?.customer||'';$('saleReference').value=record?.reference||'';$('saleYards').value=record?.yards??'';$('salePrice').value=record?.pricePerYard??'';$('saleFormTitle').textContent=record?'Edit sale':'New sale';$('saleSubmit').textContent=record?'Save changes':'Save sale';$('saleError').textContent='';$('saleForm').classList.remove('hidden');await refreshSaleBales(record?.baleId||'');if(record){$('saleBale').value=record.baleId;await updateSalePreview();}$('saleForm').scrollIntoView({behavior:'smooth',block:'start'});
+}
 async function renderSales(){
  const [{sales,payments,paid},bales]=await Promise.all([salePaymentTotals(),buildBaleProductionRows()]);
  const total=sales.reduce((n,s)=>n+Number(s.total||0),0),received=sales.reduce((n,s)=>n+Number(s.initialPayment||0),0)+payments.reduce((n,p)=>n+Number(p.amount||0),0);
  $('salesRevenue').textContent=money(total);$('salesPayments').textContent=money(received);$('salesOutstanding').textContent=money(total-received);$('salesRows').textContent=`${sales.length} record${sales.length===1?'':'s'}`;
  $('salesList').className=sales.length?'':'empty';
- $('salesList').innerHTML=sales.length?sales.map(s=>{const p=paid[s.id]||0,bal=Math.max(0,Number(s.total)-p);return `<article class="purchase-card"><div class="purchase-top"><span class="purchase-id">${escapeHtml(s.baleId)}</span><strong>${money(s.total)}</strong></div><div>${fmtQty(s.yards)} yd × ${money(s.pricePerYard)}/yd</div><div class="purchase-meta">${escapeHtml(s.date)}${s.customer?' · '+escapeHtml(s.customer):''}${s.reference?' · Ref: '+escapeHtml(s.reference):''}</div><div class="purchase-values"><span>Paid ${money(p)}</span><span>Balance ${money(bal)}</span></div>${bal>0?`<button data-pay-sale="${escapeHtml(s.id)}">Record payment</button>`:''}</article>`;}).join(''):'No sales recorded yet.';
+ $('salesList').innerHTML=sales.length?sales.map(s=>{const p=paid[s.id]||0,bal=Math.max(0,Number(s.total)-p);return `<article class="purchase-card"><div class="purchase-top"><span class="purchase-id">${escapeHtml(s.baleId)}</span><strong>${money(s.total)}</strong></div><div>${fmtQty(s.yards)} yd × ${money(s.pricePerYard)}/yd</div><div class="purchase-meta">${escapeHtml(s.date)}${s.customer?' · '+escapeHtml(s.customer):''}${s.reference?' · Ref: '+escapeHtml(s.reference):''}</div><div class="purchase-values"><span>Paid ${money(p)}</span><span>Balance ${money(bal)}</span></div><div class="purchase-actions">${bal>0?`<button data-pay-sale="${escapeHtml(s.id)}">Record payment</button>`:''}<button data-edit-sale="${escapeHtml(s.id)}">Edit</button><button data-delete-sale="${escapeHtml(s.id)}">Delete</button></div></article>`;}).join(''):'No sales recorded yet.';
  $('salesList').querySelectorAll('[data-pay-sale]').forEach(btn=>btn.addEventListener('click',()=>openPaymentForm(btn.dataset.paySale)));
- const history=[...sales.filter(s=>Number(s.initialPayment)>0).map(s=>({saleId:s.id,date:s.date,amount:s.initialPayment,note:'Payment received with sale'})),...payments].sort((a,b)=>b.date.localeCompare(a.date));
- $('paymentList').className=history.length?'':'empty';$('paymentList').innerHTML=history.length?history.map(p=>`<article class="purchase-card"><div class="purchase-top"><span class="purchase-id">${escapeHtml(sales.find(s=>s.id===p.saleId)?.baleId||'Sale')}</span><strong>${money(p.amount)}</strong></div><div>${escapeHtml(p.note||'Payment received')}</div><div class="purchase-meta">${escapeHtml(p.date)}</div></article>`).join(''):'No payments recorded yet.';
- await refreshSaleBales();
+ $('salesList').querySelectorAll('[data-edit-sale]').forEach(btn=>btn.addEventListener('click',async()=>{const sale=(await allSales()).find(x=>x.id===btn.dataset.editSale);if(sale)openSaleForm(sale);}));
+ $('salesList').querySelectorAll('[data-delete-sale]').forEach(btn=>btn.addEventListener('click',async()=>{const id=btn.dataset.deleteSale,linked=(await allPayments()).filter(p=>p.saleId===id);if(!confirm(`Delete this sale${linked.length?` and its ${linked.length} linked payment record(s)`:''}? Bale sold yards, revenue, profitability and outstanding balances will be recalculated. This cannot be undone unless you have a backup.`))return;await deleteSaleAndPayments(id);await renderSales();await renderProduction();await renderDashboard();}));
+ const history=[...sales.filter(s=>Number(s.initialPayment)>0).map(s=>({id:`initial-${s.id}`,saleId:s.id,date:s.date,amount:s.initialPayment,note:'Initial payment (part of sale)',initial:true})),...payments].sort((a,b)=>b.date.localeCompare(a.date));
+ $('paymentList').className=history.length?'':'empty';$('paymentList').innerHTML=history.length?history.map(p=>`<article class="purchase-card"><div class="purchase-top"><span class="purchase-id">${escapeHtml(sales.find(s=>s.id===p.saleId)?.baleId||'Sale')}</span><strong>${money(p.amount)}</strong></div><div>${escapeHtml(p.note||'Payment received')}${p.initial?' · Edit the sale to change this initial payment':''}</div><div class="purchase-meta">${escapeHtml(p.date)}</div><div class="purchase-actions">${p.initial?`<button data-edit-initial-payment="${escapeHtml(p.saleId)}">Edit</button><button data-delete-initial-payment="${escapeHtml(p.saleId)}">Delete</button>`:`<button data-edit-payment="${escapeHtml(p.id)}">Edit</button><button data-delete-payment="${escapeHtml(p.id)}">Delete</button>`}</div></article>`).join(''):'No payments recorded yet.';
+ $('paymentList').querySelectorAll('[data-edit-payment]').forEach(btn=>btn.addEventListener('click',async()=>{const payment=(await allPayments()).find(x=>x.id===btn.dataset.editPayment);if(payment)openPaymentForm('',payment);}));
+ $('paymentList').querySelectorAll('[data-edit-initial-payment]').forEach(btn=>btn.addEventListener('click',async()=>{const sale=(await allSales()).find(x=>x.id===btn.dataset.editInitialPayment);if(sale)openSaleForm(sale);}));
+ $('paymentList').querySelectorAll('[data-delete-initial-payment]').forEach(btn=>btn.addEventListener('click',async()=>{const id=btn.dataset.deleteInitialPayment,sale=(await allSales()).find(x=>x.id===id);if(!sale||!confirm('Delete the initial payment recorded with this sale? The sale will remain, its initial payment will become zero, and its outstanding balance will be recalculated.'))return;await saveSale({...sale,initialPayment:0,updatedAt:new Date().toISOString()});await renderSales();await renderDashboard();}));
+ $('paymentList').querySelectorAll('[data-delete-payment]').forEach(btn=>btn.addEventListener('click',async()=>{const payment=(await allPayments()).find(x=>x.id===btn.dataset.deletePayment);if(!payment||!confirm('Delete this payment record? The sale balance and outstanding customer amount will be recalculated.'))return;await deletePayment(payment.id);await renderSales();await renderDashboard();}));
+ await refreshSaleBales(editingSaleId?$('saleBale').value:'');
 }
-async function openPaymentForm(saleId=''){
- const {sales,paid}=await salePaymentTotals();$('paymentForm').reset();$('paymentDate').value=new Date().toISOString().slice(0,10);
- const outstanding=sales.filter(s=>Number(s.total)>(paid[s.id]||0));$('paymentSale').innerHTML='<option value="">Choose an outstanding sale</option>'+outstanding.map(s=>`<option value="${escapeHtml(s.id)}">${escapeHtml(s.baleId)} · ${escapeHtml(s.date)} · ${money(Number(s.total)-(paid[s.id]||0))} due</option>`).join('');
- if(saleId)$('paymentSale').value=saleId;$('paymentError').textContent='';$('paymentForm').classList.remove('hidden');$('paymentForm').scrollIntoView({behavior:'smooth',block:'start'});
+async function openPaymentForm(saleId='',record=null){
+ editingPaymentId=record?.id||'';const {sales,paid}=await salePaymentTotals();$('paymentForm').reset();$('paymentDate').value=record?.date||new Date().toISOString().slice(0,10);$('paymentAmount').value=record?.amount??'';$('paymentNote').value=record?.note||'';
+ const options=sales.filter(s=>record||Number(s.total)>(paid[s.id]||0));$('paymentSale').innerHTML='<option value="">Choose a sale</option>'+options.map(s=>{const due=Number(s.total)-(paid[s.id]||0)+(record?.saleId===s.id?Number(record.amount||0):0);return `<option value="${escapeHtml(s.id)}">${escapeHtml(s.baleId)} · ${escapeHtml(s.date)} · ${money(Math.max(0,due))} due</option>`;}).join('');
+ if(record)$('paymentSale').value=record.saleId;else if(saleId)$('paymentSale').value=saleId;$('paymentFormTitle').textContent=record?'Edit payment':'Record payment';$('paymentSubmit').textContent=record?'Save changes':'Save payment';$('paymentError').textContent='';$('paymentForm').classList.remove('hidden');$('paymentForm').scrollIntoView({behavior:'smooth',block:'start'});
 }
 $('saleForm').addEventListener('submit',async e=>{e.preventDefault();$('saleError').textContent='';try{
  const date=$('saleDate').value,baleId=$('saleBale').value,yards=Number($('saleYards').value),pricePerYard=Number($('salePrice').value),initialPayment=Number($('salePayment').value||0),customer=$('saleCustomer').value.trim(),reference=$('saleReference').value.trim();
- const bale=(await buildBaleProductionRows()).find(b=>b.baleId===baleId);if(!date||!bale||!bale.salesEligible)throw new Error('Choose an eligible bale and sale date.');if(yards<=0||pricePerYard<=0||initialPayment<0)throw new Error('Enter positive yards and price; payment cannot be negative.');if(yards>bale.remainingYards+0.000001)throw new Error(`Only ${fmtQty(bale.remainingYards)} yards remain in this bale.`);
- const total=yards*pricePerYard;if(initialPayment>total)throw new Error('Payment received cannot exceed the sale total.');
- await saveSale({id:crypto.randomUUID(),date,baleId,yards,pricePerYard,total,initialPayment,customer,reference,createdAt:new Date().toISOString()});$('saleForm').classList.add('hidden');await renderSales();await renderProduction();
+ const old=editingSaleId?(await allSales()).find(x=>x.id===editingSaleId):null;
+ const bale=(await buildBaleProductionRows()).find(b=>b.baleId===baleId);if(!date||!bale||!bale.salesEligible)throw new Error('Choose an eligible bale and sale date.');if(yards<=0||pricePerYard<=0||initialPayment<0)throw new Error('Enter positive yards and price; payment cannot be negative.');const available=bale.remainingYards+(old&&old.baleId===baleId?Number(old.yards||0):0);if(yards>available+0.000001)throw new Error(`Only ${fmtQty(available)} yards are available for this sale.`);
+ const total=yards*pricePerYard;if(initialPayment>total)throw new Error('Initial payment cannot exceed the sale total.');const otherPayments=(await allPayments()).filter(p=>p.saleId===editingSaleId).reduce((sum,p)=>sum+Number(p.amount||0),0);if(old&&initialPayment+otherPayments>total+0.000001)throw new Error(`The initial payment plus later payments (${money(initialPayment+otherPayments)}) cannot exceed the revised sale total (${money(total)}).`);
+ const record={...(old||{}),id:old?.id||crypto.randomUUID(),date,baleId,yards,pricePerYard,total,initialPayment,customer,reference,createdAt:old?.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString()};await saveSale(record);editingSaleId='';$('saleForm').classList.add('hidden');await renderSales();await renderProduction();await renderDashboard();
  }catch(err){$('saleError').textContent=err.message||'Could not save sale.';}});
-$('paymentForm').addEventListener('submit',async e=>{e.preventDefault();$('paymentError').textContent='';try{const date=$('paymentDate').value,saleId=$('paymentSale').value,amount=Number($('paymentAmount').value),note=$('paymentNote').value.trim();const {sales,paid}=await salePaymentTotals(),sale=sales.find(s=>s.id===saleId),due=sale?Number(sale.total)-(paid[sale.id]||0):0;if(!sale||!date||amount<=0)throw new Error('Choose a sale, payment date and positive amount.');if(amount>due+0.000001)throw new Error(`The outstanding balance is ${money(due)}.`);await savePayment({id:crypto.randomUUID(),saleId,date,amount,note,createdAt:new Date().toISOString()});$('paymentForm').classList.add('hidden');await renderSales();}catch(err){$('paymentError').textContent=err.message||'Could not save payment.';}});
-$('newSale').addEventListener('click',openSaleForm);$('cancelSale').addEventListener('click',()=>$('saleForm').classList.add('hidden'));
-$('newPayment').addEventListener('click',()=>openPaymentForm());$('cancelPayment').addEventListener('click',()=>$('paymentForm').classList.add('hidden'));
+$('paymentForm').addEventListener('submit',async e=>{e.preventDefault();$('paymentError').textContent='';try{const date=$('paymentDate').value,saleId=$('paymentSale').value,amount=Number($('paymentAmount').value),note=$('paymentNote').value.trim();const {sales,paid}=await salePaymentTotals(),sale=sales.find(s=>s.id===saleId);const old=editingPaymentId?(await allPayments()).find(p=>p.id===editingPaymentId):null;const due=sale?Number(sale.total)-(paid[sale.id]||0)+(old&&old.saleId===saleId?Number(old.amount||0):0):0;if(!sale||!date||amount<=0)throw new Error('Choose a sale, payment date and positive amount.');if(amount>due+0.000001)throw new Error(`The outstanding balance available for this payment is ${money(due)}.`);await savePayment({...(old||{}),id:old?.id||crypto.randomUUID(),saleId,date,amount,note,createdAt:old?.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString()});editingPaymentId='';$('paymentForm').classList.add('hidden');await renderSales();await renderDashboard();}catch(err){$('paymentError').textContent=err.message||'Could not save payment.';}});
+$('newSale').addEventListener('click',openSaleForm);$('cancelSale').addEventListener('click',()=>{editingSaleId='';$('saleForm').classList.add('hidden');});
+$('newPayment').addEventListener('click',()=>openPaymentForm());$('cancelPayment').addEventListener('click',()=>{editingPaymentId='';$('paymentForm').classList.add('hidden');});
 ['saleBale','saleYards','salePrice','salePayment'].forEach(id=>$(id).addEventListener('input',updateSalePreview));
 
 
@@ -613,6 +641,12 @@ $("newPurchase").addEventListener("click",()=>openForm());
 $("cancelForm").addEventListener("click",clearForm);
 $("goPurchases").addEventListener("click",()=>showScreen("purchases"));
 document.querySelectorAll(".tab").forEach(b=>b.addEventListener("click",()=>showScreen(b.dataset.screen)));
+
+$("clearAllRecords").addEventListener("click",async()=>{
+ if(!confirm("Permanently delete ALL purchases, bale allocations, expenses, sales and customer payments stored in this browser? This cannot be undone. Create and save a backup first if you may need these records."))return;
+ try{await clearAllBusinessRecords();editingSaleId="";editingPaymentId="";["saleForm","paymentForm"].forEach(id=>$(id).classList.add("hidden"));await renderPurchases();await renderAllocations();await renderExpenses();await renderProduction();await renderSales();await renderDashboard();alert("All business records have been cleared from this browser. The app itself and its backup/restore feature are unchanged.");}
+ catch(err){alert(err.message||"Could not clear records.");}
+});
 
 $("exportBackup").addEventListener("click",async()=>{
   const button=$("exportBackup"), status=$("lastBackup");

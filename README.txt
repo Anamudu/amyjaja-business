@@ -1,51 +1,39 @@
-AMYJAJA PROTOTYPE — VERSION 0.7
-================================
+AMYJAJA BUSINESS MANAGEMENT — VERSION 0.15
+==========================================
 
-Version 0.7 adds the Sales Register while retaining purchases, bale allocation, bale production and expenses.
+Version 0.15 adds record editing and deletion for sales and customer payments, plus a clear-all-records control for preparing a browser for real business use.
 
 SALES REGISTER
-- Records multiple sales against each bale.
-- Requires at least one positive saved expense before a bale can be selected for sale.
-- Records sale date, bale, yards sold, price per yard, total sale, payment received, optional customer and optional sale reference.
-- Prevents selling more yards than the bale's recorded remaining quantity.
-- Records later payments against a specific sale and prevents payments exceeding its outstanding balance.
-- Payments reduce receivables but do not create additional sales revenue.
+- Edit an existing sale's date, bale, yards, price per yard, initial payment, customer and reference.
+- Recalculates sale total and outstanding balance when saved.
+- Validates available bale yardage, including the yards from the sale being edited.
+- Prevents revised sale totals from becoming less than the initial payment plus later payments.
+- Delete a sale with confirmation. All later payment records linked to that sale are deleted together, and bale production, profitability, dashboard and reports recalculate from remaining records.
 
-PROFITABILITY
-- Cost per kg and cost per yard remain based on allocated fabric cost.
-- Gross profit = sales revenue less cost of fabric sold.
-- Expenses are allocated proportionally to sold yards for realised net profit.
-- Remaining stock value is shown at fabric cost.
-- Final net profit if the whole bale is sold = total revenue less full fabric cost and all bale expenses.
+CUSTOMER PAYMENT HISTORY
+- Edit additional payment records, including date, sale association, amount and note.
+- Delete additional payment records with confirmation; the sale balance and dashboard recalculate.
+- Initial payments entered with a sale can be edited by editing that sale. The payment history now also provides an Edit action for these entries.
+- Initial payments can be deleted separately; this sets the sale's initial payment to zero without deleting the sale.
+- Payment changes do not create additional sales revenue.
 
-DATA / COMPATIBILITY
-- IndexedDB database name remains amyjaja-local; schema upgraded to version 5 by adding sales and payments stores. Existing purchase, allocation and expense records are retained.
-- Backup version 4 includes purchases, allocations, expenses, sales and payments. Older backup versions 1–3 remain restorable; they contain no sales/payment data.
-- Local data remains per browser/device and does not sync automatically. Keep separate JSON backups.
-- The app remains a development prototype. Test carefully before entering live business records.
+CLEAR ALL RECORDS
+- Backup & Restore includes a Clear All Records action.
+- It clears purchases, bale allocations, expenses, sales and payments from the current browser only, after confirmation.
+- It does not delete the app or separately saved JSON backup files.
+- This action must be used separately in each browser/device. It does not clear records on other devices.
 
+COMPATIBILITY / DATA
+- Keeps the existing IndexedDB database name and schema version, preserving records already stored in the browser.
+- Keeps backup format version 4 and the existing JSON backup/restore structure.
+- Existing app sections, calculations, reports and PDF export are retained.
+- Service worker cache version updated to v15 so browsers can fetch the updated app files.
 
-VERSION 0.9 — REPORTS
-- Adds purchase history, bale profitability, sales history, expense history, outstanding customer payments and remaining stock reports.
-- Date filters apply to the record date; outstanding balances show current payments against sales made in the selected sale-date range.
-- Export report data as CSV for Excel, or use Print / Save as PDF in the browser.
-- Reports read existing IndexedDB records and do not modify business data.
+INSTALLATION
+- Keep the existing StackBlitz package.json and project configuration. Replace only the six app files: index.html, app.js, styles.css, manifest.webmanifest and service-worker.js (five files; do not replace package.json).
+- For GitHub Pages, upload/replace these same five files in the repository root and commit the changes.
+- After publishing, reload the app. If an old version remains visible, close the app tab and reopen the GitHub Pages link so the updated service worker can activate.
 
-
-VERSION 0.10 REPORT FIXES
-- Improved Safari report print-window preparation and clearer fallback guidance.
-- Print layout uses landscape pages for wide reports.
-- Report tables have improved touch scrolling on mobile.
-
-Version 0.11 print correction: PDF printing now creates a print-only report view in the current page and calls the browser print dialog. It does not open a new tab.
-
-
-VERSION 0.14 — DIRECT PDF EXPORT
-- Replaces the browser print-dialog dependency with direct PDF file generation.
-- Creates a landscape, paginated PDF from the currently run report, including column headings, report period, generation date and all report rows.
-- The PDF is downloaded directly; it does not open a blank tab or depend on the StackBlitz preview print dialog.
-- Text is rendered with standard PDF fonts; unsupported special characters are converted to readable substitutes.
-
-
-IMPORTANT: VERSION 0.14 SUPERSEDES THE PREVIOUS PRINT INSTRUCTIONS
-The Reports screen now uses Download PDF. It creates the PDF file directly in the browser and does not call window.print(), open a popup tab, or depend on the StackBlitz preview print dialog. On iPhone, check Safari's Downloads list or the Files app for the generated PDF.
+IMPORTANT
+- Create and save a fresh JSON backup before clearing or editing live business records.
+- This ZIP changes the app source only; it does not contain or modify business records.

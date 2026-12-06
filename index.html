@@ -150,7 +150,7 @@
       <div class="section-head"><div><h1>Sales Register</h1><p class="muted">Record sales against eligible bales and track payments received.</p></div><button class="primary" id="newSale">+ Add sale</button></div>
       <div class="notice"><strong>Sales rule:</strong> Only bales with at least one saved positive expense are available. Each sale records revenue once; later payments reduce its balance but do not create extra sales revenue.</div>
       <form id="saleForm" class="panel hidden">
-        <div class="form-head"><h2>New sale</h2><button type="button" class="quiet" id="cancelSale">Cancel</button></div>
+        <div class="form-head"><h2 id="saleFormTitle">New sale</h2><button type="button" class="quiet" id="cancelSale">Cancel</button></div>
         <div class="fields">
           <label>Sale date<input id="saleDate" type="date" required></label>
           <label>Bale ID<select id="saleBale" required><option value="">Choose an eligible bale</option></select></label>
@@ -161,12 +161,12 @@
           <label>Sale reference (optional)<input id="saleReference" type="text" placeholder="Receipt / customer reference"></label>
         </div>
         <div class="calculation"><div><span>Total sale</span><strong id="saleTotalPreview">₦0.00</strong></div><div><span>Balance</span><strong id="saleBalancePreview">₦0.00</strong></div><div><span>Yards remaining before sale</span><strong id="saleRemainingPreview">—</strong></div></div>
-        <p id="saleError" class="error" role="alert"></p><div class="actions"><button class="primary" type="submit">Save sale</button></div>
+        <p id="saleError" class="error" role="alert"></p><div class="actions"><button class="primary" id="saleSubmit" type="submit">Save sale</button></div>
       </form>
       <form id="paymentForm" class="panel hidden">
-        <div class="form-head"><h2>Record payment</h2><button type="button" class="quiet" id="cancelPayment">Cancel</button></div>
+        <div class="form-head"><h2 id="paymentFormTitle">Record payment</h2><button type="button" class="quiet" id="cancelPayment">Cancel</button></div>
         <div class="fields"><label>Payment date<input id="paymentDate" type="date" required></label><label class="wide">Sale reference<select id="paymentSale" required><option value="">Choose an outstanding sale</option></select></label><label>Amount received (₦)<input id="paymentAmount" type="number" min="0.01" step="0.01" required></label><label>Payment note (optional)<input id="paymentNote" type="text"></label></div>
-        <p id="paymentError" class="error" role="alert"></p><div class="actions"><button class="primary" type="submit">Save payment</button></div>
+        <p id="paymentError" class="error" role="alert"></p><div class="actions"><button class="primary" id="paymentSubmit" type="submit">Save payment</button></div>
       </form>
       <div class="stats"><article class="stat"><span>Sales revenue</span><strong id="salesRevenue">₦0.00</strong></article><article class="stat"><span>Payments received</span><strong id="salesPayments">₦0.00</strong></article><article class="stat"><span>Outstanding balance</span><strong id="salesOutstanding">₦0.00</strong></article></div>
       <div class="panel"><div class="section-head compact"><h2>Recorded sales</h2><span id="salesRows" class="muted">0 records</span></div><div id="salesList" class="empty">No sales recorded yet.</div></div>
@@ -198,6 +198,11 @@
         <p id="lastBackup" class="hint">No backup file has been generated yet.</p>
       </div>
       <div class="panel">
+        <h2>Clear all business records</h2>
+        <p class="warning-text">Use this only when you intentionally want to remove every purchase, bale allocation, expense, sale and customer payment from this browser. This does not delete the app or your separately saved backup files.</p>
+        <button class="danger" id="clearAllRecords" type="button">Clear all records from this browser</button>
+      </div>
+      <div class="panel">
         <h2>Restore from backup</h2>
         <p class="warning-text">Restoring replaces all purchase, bale-allocation, expense, sales and payment records currently stored in this browser. Export a backup first if you need to keep them.</p>
         <label class="file-label">Choose AMYJAJA backup file<input id="restoreFile" type="file" accept=".json,application/json"></label>
@@ -207,7 +212,7 @@
       <div class="notice"><strong>Important:</strong> Clearing website data, removing the browser, or losing the device can remove local records. Clearing only the ordinary browsing-history list normally does not remove IndexedDB, but clearing website data can.</div>
     </section>
   </main>
-  <footer>AMYJAJA prototype · Version 0.14 · Test data only</footer>
+  <footer>AMYJAJA prototype · Version 0.15 · Record management update</footer>
   <script src="app.js"></script>
 </body>
 </html>
