@@ -1,5 +1,8 @@
-AMYJAJA BUSINESS MANAGEMENT — VERSION 0.15
+AMYJAJA BUSINESS MANAGEMENT — VERSION 0.16
 ==========================================
+
+Version 0.16 improves mobile viewport sizing, horizontal navigation containment, dashboard card sizing, and form/report responsiveness. This is a presentation-only update. Business calculations, record structures, and database logic are unchanged.
+
 
 Version 0.15 adds record editing and deletion for sales and customer payments, plus a clear-all-records control for preparing a browser for real business use.
 
