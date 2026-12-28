@@ -11,6 +11,216 @@ let selectedRestore = null;
 let editingSaleId = "";
 let editingPaymentId = "";
 
+// AMYJAJA cloud sync v2: per-record optimistic concurrency with explicit conflict detection.
+const firebaseConfig = {
+  apiKey: "AIzaSyD8KAvqzEOI3NY7Hdf49WswpYrtXFp3H8w",
+  authDomain: "amyjaja-erp.firebaseapp.com",
+  projectId: "amyjaja-erp",
+  storageBucket: "amyjaja-erp.firebasestorage.app",
+  messagingSenderId: "52405002524",
+  appId: "1:52405002524:web:24209ae6a952db61c05ad9"
+};
+const CLOUD_STORES = {purchases:STORE, allocations:ALLOCATION_STORE, expenses:EXPENSE_STORE, sales:SALE_STORE, payments:PAYMENT_STORE};
+let cloudAuth=null, cloudDb=null, cloudUser=null, cloudBusy=false;
+const cloudPendingKey="amyjaja-cloud-pending-v2";
+const cloudMetaKey="amyjaja-cloud-meta-v2";
+const cloudConflictKey="amyjaja-cloud-conflicts-v2";
+const cloudLastSyncKey="amyjaja-last-successful-cloud-sync-v1";
+function renderLastCloudSync(){
+  const el=$("cloudLastSync");if(!el)return;
+  const stamp=localStorage.getItem(cloudLastSyncKey);
+  el.textContent=stamp?`Last successful sync: ${new Date(stamp).toLocaleString()}`:"Last successful sync: not yet confirmed";
+}
+function cloudStatus(message,state){
+  const el=$("cloudStatus");if(el)el.textContent=message;
+  let mode=state;
+  if(!mode){
+    if(/^Cloud synchronised\./i.test(message))mode="synced";
+    else if(/conflict|paused|could not|failed|error/i.test(message))mode="error";
+    else if(/checking|syncing|uploading/i.test(message))mode="syncing";
+    else if(/pending|offline|waiting/i.test(message))mode="pending";
+    else if(/not signed in/i.test(message))mode="signedout";
+    else mode="info";
+  }
+  const badge=$("cloudSyncBadge");
+  if(badge){
+    const labels={synced:"✓ Synced",syncing:"↻ Syncing…",pending:"◷ Pending",error:"! Sync issue",signedout:"Not signed in",info:"Cloud status"};
+    badge.textContent=labels[mode]||"Cloud status";
+    badge.className=`sync-badge sync-${mode}`;
+  }
+  if(mode==="synced"){
+    localStorage.setItem(cloudLastSyncKey,new Date().toISOString());
+    renderLastCloudSync();
+  }
+}
+function safeJson(key,fallback){try{return JSON.parse(localStorage.getItem(key)||JSON.stringify(fallback));}catch{return fallback;}}
+function pendingOps(){return safeJson(cloudPendingKey,[]);}
+function cloudMeta(){return safeJson(cloudMetaKey,{});}
+function recordKey(store,id){return `${store}::${String(id)}`;}
+function setCloudRevision(store,id,revision){const m=cloudMeta();m[recordKey(store,id)]=Number(revision)||0;localStorage.setItem(cloudMetaKey,JSON.stringify(m));}
+function getCloudRevision(store,id){return Number(cloudMeta()[recordKey(store,id)]||0);}
+function addConflict(conflict){const list=safeJson(cloudConflictKey,[]);if(!list.some(x=>x.store===conflict.store&&String(x.id)===String(conflict.id)&&x.remoteRevision===conflict.remoteRevision)){list.push({...conflict,detectedAt:new Date().toISOString()});localStorage.setItem(cloudConflictKey,JSON.stringify(list));}}
+function queueCloudOp(store,id,record,deleted=false){
+  const q=pendingOps(),key=recordKey(store,id),old=q.find(x=>x.key===key);
+  const op={key,store,id:String(id),record:record||null,deleted:!!deleted,baseRevision:old?Number(old.baseRevision):getCloudRevision(store,id),queuedAt:(crypto.randomUUID?crypto.randomUUID():`${Date.now()}-${Math.random()}`)};
+  localStorage.setItem(cloudPendingKey,JSON.stringify([...q.filter(x=>x.key!==key),op]));
+  if(cloudUser&&navigator.onLine){cloudStatus("A change is waiting to synchronise…","pending");void syncCloudNow();}
+  else if(cloudUser)cloudStatus("Change saved on this device. Waiting for an internet connection…","pending");
+}
+function cloudCollection(store){return cloudDb.collection("users").doc(cloudUser.uid).collection(store);}
+function cloudDoc(store,id){return cloudCollection(store).doc(String(id));}
+async function localStoreRecords(store){return requestPromise(db.transaction(store,"readonly").objectStore(store).getAll());}
+async function putLocal(store,record){return writeRequest(store,s=>s.put(record));}
+async function deleteLocal(store,id){return writeRequest(store,s=>s.delete(id));}
+// Firestore may return object properties in a different order from IndexedDB.
+// Compare canonical JSON so key ordering does not create false conflicts.
+function canonicalRecord(value){
+  if(value===null||typeof value!=="object")return value;
+  if(Array.isArray(value))return value.map(canonicalRecord);
+  const out={};
+  Object.keys(value).sort().forEach(key=>{
+    const v=value[key];
+    if(v!==undefined)out[key]=canonicalRecord(v);
+  });
+  return out;
+}
+function sameRecord(a,b){return JSON.stringify(canonicalRecord(a))===JSON.stringify(canonicalRecord(b));}
+async function clearResolvedCloudConflicts(){
+  const conflicts=safeJson(cloudConflictKey,[]);
+  if(!conflicts.length)return;
+  const remaining=[];
+  for(const conflict of conflicts){
+    try{
+      const ref=cloudDoc(conflict.store,conflict.id),snap=await ref.get();
+      const remote=snap.exists?snap.data():null;
+      const revision=remote?Number(remote.revision||0):0;
+      const rows=await localStoreRecords(CLOUD_STORES[conflict.store]);
+      const local=rows.find(r=>String(r.id)===String(conflict.id))||null;
+      const equal=remote && (remote.deleted ? !local : !!local && sameRecord(local,remote.record));
+      if(equal){
+        setCloudRevision(conflict.store,conflict.id,revision);
+        continue;
+      }
+      // A conflict can become safely retryable after the user makes a fresh local
+      // edit. Clear the old warning only when that queued operation is based on
+      // the exact current cloud revision and still matches the local state.
+      // pushPendingOperations() will then transactionally commit it or report a
+      // new genuine conflict if the cloud changes in the meantime.
+      const pending=pendingOps().find(op=>op.store===conflict.store&&String(op.id)===String(conflict.id));
+      const pendingMatchesLocal=pending && (pending.deleted ? !local : !!local && sameRecord(local,pending.record));
+      const cloudStillAtBase=Number(pending?.baseRevision||0)===revision;
+      if(pendingMatchesLocal&&cloudStillAtBase){
+        setCloudRevision(conflict.store,conflict.id,revision);
+        continue;
+      }
+      // A retry whose operation already reached Firestore is also resolved.
+      const operationAlreadyCommitted=remote && pending && remote.lastOperationId===String(pending.queuedAt)
+        && !!remote.deleted===!!pending.deleted
+        && (pending.deleted||sameRecord(remote.record,pending.record));
+      if(operationAlreadyCommitted){
+        setCloudRevision(conflict.store,conflict.id,revision);
+        localStorage.setItem(cloudPendingKey,JSON.stringify(pendingOps().filter(op=>!(op.key===pending.key&&op.queuedAt===pending.queuedAt))));
+        continue;
+      }
+      remaining.push(conflict);
+    }catch(_){remaining.push(conflict);}
+  }
+  localStorage.setItem(cloudConflictKey,JSON.stringify(remaining));
+}
+async function pushPendingOperations(){
+  const batch=pendingOps();
+  for(const op of batch){
+    const ref=cloudDoc(op.store,op.id);let committedRevision=null;
+    await cloudDb.runTransaction(async tx=>{
+      const snap=await tx.get(ref),remote=snap.exists?snap.data():null,current=remote?Number(remote.revision||0):0;
+      if(current!==Number(op.baseRevision||0)){
+        // A retry after a successful write is safe only if the exact operation is already present.
+        const already=remote&&remote.lastOperationId===String(op.queuedAt)&&!!remote.deleted===!!op.deleted&&(op.deleted||sameRecord(remote.record,op.record));
+        if(already){committedRevision=current;return;}
+        addConflict({store:op.store,id:op.id,local:op.record,localDeleted:op.deleted,remote:remote?.record||null,remoteDeleted:!!remote?.deleted,baseRevision:Number(op.baseRevision||0),remoteRevision:current});
+        throw new Error(`Conflict in ${op.store} record ${op.id}. No cloud or local copy was overwritten.`);
+      }
+      committedRevision=current+1;
+      tx.set(ref,{record:op.record,deleted:!!op.deleted,revision:committedRevision,lastOperationId:String(op.queuedAt),updatedAt:firebase.firestore.FieldValue.serverTimestamp(),deviceId:localStorage.getItem("amyjaja-device-id")||"browser",schemaVersion:2});
+    });
+    setCloudRevision(op.store,op.id,committedRevision);
+    // Remove only the operation just committed. If the same record was edited again
+    // while the transaction was running, rebase that newer queued edit on this revision.
+    const remaining=pendingOps().flatMap(x=>{
+      if(x.key===op.key&&x.queuedAt===op.queuedAt)return [];
+      if(x.key===op.key&&Number(x.baseRevision||0)===Number(op.baseRevision||0))return [{...x,baseRevision:committedRevision}];
+      return [x];
+    });
+    localStorage.setItem(cloudPendingKey,JSON.stringify(remaining));
+  }
+}
+async function pullCloudRecords(){
+  for(const [collection,store] of Object.entries(CLOUD_STORES)){
+    const snap=await cloudCollection(collection).get();
+    const locals=await localStoreRecords(store),byId=new Map(locals.map(r=>[String(r.id),r]));
+    const pending=new Set(pendingOps().filter(o=>o.store===collection).map(o=>String(o.id)));
+    for(const doc of snap.docs){
+      const remote=doc.data(),id=String(doc.id),local=byId.get(id),revision=Number(remote.revision||0);
+      if(pending.has(id))continue;
+      if(local){
+        const known=getCloudRevision(collection,id);
+        // Never replace a local record merely because the cloud copy has a newer timestamp/revision.
+        // Local changes should have a queued operation; if they do not, stop and require recovery.
+        if(remote.deleted||!sameRecord(local,remote.record)){
+          addConflict({store:collection,id,local,remote:remote.record||null,remoteDeleted:!!remote.deleted,baseRevision:known,remoteRevision:revision});
+          throw new Error(`Local/cloud conflict in ${collection} record ${id}. Neither copy was overwritten.`);
+        }
+      }
+      if(remote.deleted){if(local)await deleteLocal(store,id);setCloudRevision(collection,id,revision);}
+      else if(remote.record){if(!local||!sameRecord(local,remote.record))await putLocal(store,remote.record);setCloudRevision(collection,id,revision);}
+    }
+  }
+}
+async function syncCloudNow(){
+  if(!cloudUser||!cloudDb||cloudBusy||!navigator.onLine)return;
+  cloudBusy=true;
+  cloudStatus("Synchronising records with your AMYJAJA account…","syncing");
+  try{
+    await clearResolvedCloudConflicts();
+    if(safeJson(cloudConflictKey,[]).length)throw new Error("Sync paused: a genuine local/cloud conflict still needs resolution.");
+    await pushPendingOperations();
+    await pullCloudRecords();
+    cloudStatus("Cloud synchronised. Records are saved on this device and in your AMYJAJA account.","synced");
+    await refreshAllScreens();
+  }catch(err){cloudStatus(`Cloud sync paused: ${err.message||"Connection problem"}. Your local records remain available.`,"error");}
+  finally{cloudBusy=false;if(cloudUser&&navigator.onLine&&pendingOps().length)setTimeout(()=>void syncCloudNow(),750);}
+}
+async function queueAllLocalRecords(){
+  // Explicit first-device migration only. Existing cloud documents are never blindly overwritten.
+  for(const [collection,store] of Object.entries(CLOUD_STORES)){
+    const rows=await localStoreRecords(store);
+    for(const row of rows)queueCloudOp(collection,row.id,row,false);
+  }
+  await syncCloudNow();
+}
+function initFirebaseCloud(){
+  if(!window.firebase){cloudStatus("Firebase SDK did not load. Local records remain available.");return;}
+  try{
+    if(!firebase.apps.length)firebase.initializeApp(firebaseConfig);
+    cloudAuth=firebase.auth();cloudDb=firebase.firestore();
+    cloudAuth.onAuthStateChanged(async user=>{
+      cloudUser=user;
+      const signed=!!user;
+      ["cloudEmail","cloudPassword","cloudSignIn","cloudCreate"].forEach(id=>{if($(id))$(id).classList.toggle("hidden",signed);});
+      if($("cloudSignOut"))$("cloudSignOut").classList.toggle("hidden",!signed);
+      if(signed){cloudStatus(`Signed in as ${user.email}. Checking cloud records…`,"syncing");await syncCloudNow();}
+      else cloudStatus("Not signed in. Records remain on this device only.","signedout");
+    });
+    $("cloudSignIn").addEventListener("click",async()=>{try{await cloudAuth.signInWithEmailAndPassword($("cloudEmail").value.trim(),$("cloudPassword").value);}catch(e){cloudStatus(e.message);}});
+    $("cloudCreate").addEventListener("click",async()=>{try{await cloudAuth.createUserWithEmailAndPassword($("cloudEmail").value.trim(),$("cloudPassword").value);}catch(e){cloudStatus(e.message);}});
+    $("cloudSignOut").addEventListener("click",()=>cloudAuth.signOut());
+    $("cloudSyncNow").addEventListener("click",()=>void queueAllLocalRecords());
+    window.addEventListener("online",()=>{if(cloudUser)void syncCloudNow();});
+    window.addEventListener("offline",()=>{if(cloudUser)cloudStatus("Offline. New changes will wait on this device until the connection returns.","pending");});
+  }catch(e){cloudStatus(`Firebase could not start: ${e.message}`);}
+}
+async function refreshAllScreens(){await renderPurchases();await renderAllocations();await renderExpenses();await renderProduction();await renderSales();await renderDashboard();}
+
 function openDB() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
@@ -84,49 +294,51 @@ async function allPurchases() {
   return (await requestPromise(transaction().getAll())).sort((a,b)=>b.date.localeCompare(a.date)||b.purchaseId.localeCompare(a.purchaseId));
 }
 async function savePurchase(record) {
-  return writeRequest(STORE, store=>store.put(record));
+  const result=await writeRequest(STORE, store=>store.put(record)); queueCloudOp("purchases",record.id,record); return result;
 }
 async function deletePurchase(id) {
-  return writeRequest(STORE, store=>store.delete(id));
+  const result=await writeRequest(STORE, store=>store.delete(id)); queueCloudOp("purchases",id,null,true); return result;
 }
 async function allAllocations() {
   return requestPromise(allocationTransaction().getAll());
 }
 async function saveAllocation(record) {
-  return writeRequest(ALLOCATION_STORE, store=>store.put(record));
+  const result=await writeRequest(ALLOCATION_STORE, store=>store.put(record)); queueCloudOp("allocations",record.id,record); return result;
 }
 async function deleteAllocation(id) {
-  return writeRequest(ALLOCATION_STORE, store=>store.delete(id));
+  const result=await writeRequest(ALLOCATION_STORE, store=>store.delete(id)); queueCloudOp("allocations",id,null,true); return result;
 }
 async function allExpenses() {
   return (await requestPromise(expenseTransaction().getAll())).sort((a,b)=>b.date.localeCompare(a.date));
 }
 async function saveExpense(record) {
-  return writeRequest(EXPENSE_STORE, store=>store.put(record));
+  const result=await writeRequest(EXPENSE_STORE, store=>store.put(record)); queueCloudOp("expenses",record.id,record); return result;
 }
-async function deleteExpense(id) { return writeRequest(EXPENSE_STORE, store=>store.delete(id)); }
+async function deleteExpense(id) { const result=await writeRequest(EXPENSE_STORE, store=>store.delete(id)); queueCloudOp("expenses",id,null,true); return result; }
 async function clearAllBusinessRecords(){
+ for(const [collection,storeName] of Object.entries(CLOUD_STORES)){const rows=await localStoreRecords(storeName);rows.forEach(r=>queueCloudOp(collection,r.id,null,true));}
  const tx=db.transaction([STORE,ALLOCATION_STORE,EXPENSE_STORE,SALE_STORE,PAYMENT_STORE],"readwrite");
  [STORE,ALLOCATION_STORE,EXPENSE_STORE,SALE_STORE,PAYMENT_STORE].forEach(name=>tx.objectStore(name).clear());
  await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error("Clear operation was cancelled."));tx.onerror=()=>reject(tx.error||new Error("Could not clear records."));});
 }
 async function allSales(){return (await requestPromise(db.transaction(SALE_STORE).objectStore(SALE_STORE).getAll())).sort((a,b)=>b.date.localeCompare(a.date));}
 async function allPayments(){return (await requestPromise(db.transaction(PAYMENT_STORE).objectStore(PAYMENT_STORE).getAll())).sort((a,b)=>b.date.localeCompare(a.date));}
-async function saveSale(x){return writeRequest(SALE_STORE,s=>s.put(x));}
-async function savePayment(x){return writeRequest(PAYMENT_STORE,s=>s.put(x));}
-async function deletePayment(id){return writeRequest(PAYMENT_STORE,s=>s.delete(id));}
+async function saveSale(x){const r=await writeRequest(SALE_STORE,s=>s.put(x));queueCloudOp("sales",x.id,x);return r;}
+async function savePayment(x){const r=await writeRequest(PAYMENT_STORE,s=>s.put(x));queueCloudOp("payments",x.id,x);return r;}
+async function deletePayment(id){const r=await writeRequest(PAYMENT_STORE,s=>s.delete(id));queueCloudOp("payments",id,null,true);return r;}
 async function deleteSaleAndPayments(id){
  const payments=(await allPayments()).filter(p=>p.saleId===id);
  const tx=db.transaction([SALE_STORE,PAYMENT_STORE],"readwrite");
  tx.objectStore(SALE_STORE).delete(id);
  payments.forEach(p=>tx.objectStore(PAYMENT_STORE).delete(p.id));
  await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error("Delete was cancelled."));tx.onerror=()=>reject(tx.error||new Error("Could not delete sale."));});
+ queueCloudOp("sales",id,null,true); payments.forEach(p=>queueCloudOp("payments",p.id,null,true));
 }
 async function recalculateAllocationsForPurchase(purchase) {
   const rows=(await allAllocations()).filter(a=>a.purchaseId===purchase.purchaseId);
   if(!rows.length)return;
   const tx=db.transaction(ALLOCATION_STORE,"readwrite"), store=tx.objectStore(ALLOCATION_STORE);
-  rows.forEach(a=>store.put({...a,yardsAllocated:Number(a.kgAllocated)*Number(purchase.yardsPerKg),costAllocated:Number(a.kgAllocated)*Number(purchase.costPerKg),yardsPerKg:Number(purchase.yardsPerKg),costPerKg:Number(purchase.costPerKg),updatedAt:new Date().toISOString()}));
+  rows.forEach(a=>{const updated={...a,yardsAllocated:Number(a.kgAllocated)*Number(purchase.yardsPerKg),costAllocated:Number(a.kgAllocated)*Number(purchase.costPerKg),yardsPerKg:Number(purchase.yardsPerKg),costPerKg:Number(purchase.costPerKg),updatedAt:new Date().toISOString()};store.put(updated);queueCloudOp("allocations",updated.id,updated);});
   await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});
 }
 function money(n) {
@@ -676,9 +888,10 @@ $("restoreFile").addEventListener("change",async e=>{
 $("restoreBackup").addEventListener("click",async()=>{
   if(!selectedRestore)return;
   if(!confirm("This will replace all purchase, bale-allocation and expense records currently in this browser. Continue?"))return;
+  for(const [collection,storeName] of Object.entries(CLOUD_STORES)){const existing=await localStoreRecords(storeName);existing.forEach(r=>queueCloudOp(collection,r.id,null,true));}
   const tx=db.transaction([STORE,ALLOCATION_STORE,EXPENSE_STORE,SALE_STORE,PAYMENT_STORE],"readwrite"), store=tx.objectStore(STORE), allocationStore=tx.objectStore(ALLOCATION_STORE), expenseStore=tx.objectStore(EXPENSE_STORE),saleStore=tx.objectStore(SALE_STORE),paymentStore=tx.objectStore(PAYMENT_STORE);store.clear();allocationStore.clear();expenseStore.clear();saleStore.clear();paymentStore.clear();
   selectedRestore.purchases.forEach(p=>store.put(p));(selectedRestore.allocations||[]).forEach(a=>allocationStore.put(a));(selectedRestore.expenses||[]).forEach(x=>expenseStore.put(x));(selectedRestore.sales||[]).forEach(x=>saleStore.put(x));(selectedRestore.payments||[]).forEach(x=>paymentStore.put(x));
-  tx.oncomplete=async()=>{selectedRestore=null;$("restoreFile").value="";$("restoreBackup").disabled=true;$("restoreStatus").textContent="Restore completed.";await renderPurchases();await renderAllocations();await renderExpenses();await renderProduction();await renderSales();await renderDashboard();};
+  tx.oncomplete=async()=>{for(const [collection,storeName] of Object.entries(CLOUD_STORES)){const rows=await localStoreRecords(storeName);rows.forEach(r=>queueCloudOp(collection,r.id,r,false));}selectedRestore=null;$("restoreFile").value="";$("restoreBackup").disabled=true;$("restoreStatus").textContent="Restore completed.";await renderPurchases();await renderAllocations();await renderExpenses();await renderProduction();await renderSales();await renderDashboard();};
   tx.onerror=()=>{$("restoreStatus").textContent="Restore failed. Existing data may need checking."};
   tx.onabort=()=>{$("restoreStatus").textContent="Restore was cancelled. Existing data has not been confirmed."};
 });
@@ -687,9 +900,11 @@ async function init(){
   $("connection").textContent=navigator.onLine?"Online":"Offline";
   window.addEventListener("online",()=>$("connection").textContent="Online");
   window.addEventListener("offline",()=>$("connection").textContent="Offline");
+  renderLastCloudSync();
   const last=localStorage.getItem("amyjaja-last-backup-generated");
   if(last)$("lastBackup").textContent=`Last backup file generated: ${new Date(last).toLocaleString()}. Confirm it is present in Files/Downloads.`;
   await renderDashboard();
+  initFirebaseCloud();
   if("serviceWorker" in navigator && location.protocol.startsWith("http"))navigator.serviceWorker.register("./service-worker.js").catch(()=>{});
 }
 init();
